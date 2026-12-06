@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>多旋翼模拟飞行 · AI 动作评估 Demo</title>
+<style>
+  :root { --bg:#0f1720; --panel:#16212d; --line:#2a3a4c; --text:#e6edf3; --muted:#8ca0b3; --ok:#3fb950; --warn:#d29922; --bad:#f85149; --acc:#4aa3ff; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--text); font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; font-size:14px; }
+  #app { display:flex; height:100%; }
+  #view { position:relative; flex:1; min-width:0; overflow:hidden; }
+  #view > canvas { display:block; }
+  #side { width:410px; background:var(--panel); border-left:1px solid var(--line); overflow-y:auto; padding:14px; }
+  .head { display:flex; justify-content:space-between; align-items:center; }
+  h1 { font-size:16px; margin:0; }
+  h2 { font-size:14px; margin:16px 0 8px; color:var(--muted); font-weight:600; }
+  button { background:#22344a; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 12px; cursor:pointer; font-size:13px; font-family:inherit; }
+  button:hover { background:#2b4560; }
+  button.primary { background:var(--acc); border-color:var(--acc); color:#06121f; font-weight:600; }
+  button.round { width:30px; height:30px; padding:0; border-radius:50%; font-weight:700; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:6px 0; }
+  .muted { color:var(--muted); }
+  .small { font-size:12px; }
+  label { display:flex; align-items:center; gap:6px; }
+  select { background:#0f1720; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px; }
+  .card { background:#0f1720; border:1px solid var(--line); border-radius:8px; padding:10px; margin:8px 0; }
+  .cards { display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; }
+  .pick { text-align:left; padding:8px; line-height:1.35; }
+  .pick b { display:block; font-size:13px; margin-bottom:2px; }
+  .pick span { font-size:11px; color:var(--muted); }
+  .pick.on { border-color:var(--acc); background:#173049; box-shadow:0 0 0 1px var(--acc) inset; }
+  .tasks { display:flex; flex-direction:column; gap:6px; }
+  .tasks button { text-align:left; display:flex; justify-content:space-between; align-items:center; }
+  .stepno { display:inline-block; width:20px; height:20px; line-height:20px; text-align:center; border-radius:50%; background:var(--acc); color:#06121f; font-size:12px; font-weight:700; margin-right:6px; }
+  .axisbar { display:flex; align-items:center; gap:6px; font-size:12px; margin:2px 0; }
+  .axisbar .bar { position:relative; flex:1; height:8px; background:#22344a; border-radius:4px; overflow:hidden; }
+  .axisbar .bar i { position:absolute; top:0; bottom:0; background:var(--acc); }
+  .axisbar .bar::after { content:""; position:absolute; left:50%; top:0; bottom:0; width:1px; background:#5b6f84; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  td, th { padding:4px; border-bottom:1px solid var(--line); text-align:left; }
+  th { color:var(--muted); font-weight:500; }
+  .score { font-size:44px; font-weight:700; line-height:1; }
+  .good { color:var(--ok); } .mid { color:var(--warn); } .badc { color:var(--bad); }
+  .diag { padding-left:18px; margin:4px 0; }
+  .diag li { margin:5px 0; }
+  .timeline { list-style:none; padding:0; margin:0; }
+  .timeline li { display:flex; gap:8px; padding:6px; border-radius:6px; cursor:pointer; border:1px solid transparent; }
+  .timeline li:hover { background:#1b2a3a; }
+  .timeline li.on { border-color:var(--warn); background:#2a2410; }
+  .timeline .n { flex:none; width:20px; height:20px; border-radius:50%; background:var(--bad); color:#fff; font-size:11px; text-align:center; line-height:20px; }
+  .timeline .n.mid { background:var(--warn); color:#111; }
+  .timeline .t { flex:none; width:46px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .feedback { white-space:pre-wrap; line-height:1.6; }
+  canvas.plot { width:100%; background:#0b121a; border:1px solid var(--line); border-radius:6px; display:block; }
+
+  /* 3D 视图叠加层 */
+  #hud { position:absolute; left:12px; top:12px; background:rgba(10,18,26,.78); border:1px solid var(--line); border-radius:8px; padding:10px 12px; min-width:210px; pointer-events:none; }
+  #hud .big { font-size:14px; font-weight:600; margin-bottom:4px; }
+  #hud .kv { display:flex; justify-content:space-between; gap:12px; font-size:13px; }
+  #prompt { position:absolute; left:50%; top:14px; transform:translateX(-50%); background:rgba(10,18,26,.88); border:1px solid var(--acc); border-radius:8px; padding:9px 18px; font-size:15px; font-weight:600; pointer-events:none; text-align:center; max-width:60%; }
+  #warn { position:absolute; left:50%; top:66px; transform:translateX(-50%); background:rgba(180,40,40,.92); border-radius:8px; padding:7px 16px; font-size:14px; font-weight:600; pointer-events:none; display:none; }
+  #warn.mid { background:rgba(170,120,20,.92); }
+  #mapWrap { position:absolute; left:12px; bottom:12px; background:rgba(10,18,26,.85); border:1px solid var(--line); border-radius:8px; padding:6px; }
+  #mapWrap .t { font-size:12px; color:var(--muted); margin:0 0 4px 2px; }
+  #minimap { width:250px; height:250px; display:block; border-radius:4px; }
+  #sticks { position:absolute; right:12px; bottom:30px; display:flex; gap:10px; pointer-events:none; }
+  .stick { width:86px; height:86px; background:rgba(10,18,26,.75); border:1px solid var(--line); border-radius:8px; position:relative; }
+  .stick::before, .stick::after { content:""; position:absolute; background:#2a3a4c; }
+  .stick::before { left:50%; top:6px; bottom:6px; width:1px; }
+  .stick::after { top:50%; left:6px; right:6px; height:1px; }
+  .stick b { position:absolute; width:12px; height:12px; margin:-6px 0 0 -6px; border-radius:50%; background:var(--acc); }
+  .stick span { position:absolute; bottom:-18px; width:100%; text-align:center; font-size:11px; color:var(--muted); }
+  #help { position:absolute; right:12px; top:12px; font-size:12px; color:var(--muted); background:rgba(10,18,26,.7); padding:6px 10px; border-radius:6px; pointer-events:none; text-align:right; line-height:1.6; }
+
+  /* 弹窗 */
+  .modal-bg { position:fixed; inset:0; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; z-index:20; }
+  .modal-bg[hidden] { display:none; }
+  .modal { width:min(600px, 92vw); max-height:88vh; overflow-y:auto; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:20px 22px; line-height:1.6; }
+  .modal h3 { margin:0 0 10px; font-size:18px; }
+  .modal h4 { margin:14px 0 4px; font-size:14px; color:var(--acc); }
+  .modal ol, .modal ul { margin:4px 0; padding-left:20px; }
+  .modal .foot { display:flex; justify-content:flex-end; gap:8px; margin-top:16px; }
+  .tag { display:inline-block; font-size:12px; padding:1px 8px; border-radius:10px; background:#22344a; color:var(--muted); margin-right:4px; }
+  #toast { position:fixed; left:50%; bottom:30px; transform:translateX(-50%); background:#22344a; border:1px solid var(--acc); border-radius:8px; padding:10px 16px; z-index:30; display:none; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="view">
+    <div id="hud">
+      <div class="big" id="hudTitle">训练场 · 入门训练机</div>
+      <div class="kv"><span>科目</span><span id="hudTask">自由练习</span></div>
+      <div class="kv"><span>高度</span><span id="hudAlt">0.0 m</span></div>
+      <div class="kv"><span>水平速度</span><span id="hudSpd">0.0 m/s</span></div>
+      <div class="kv"><span>油门</span><span id="hudThr">50%</span></div>
+      <div class="kv"><span>机头朝向</span><span id="hudYaw">0°</span></div>
+      <div class="kv"><span>风</span><span id="hudWind">无</span></div>
+      <div class="kv"><span>输入设备</span><span id="hudInput">键盘</span></div>
+    </div>
+    <div id="prompt">按右侧 ①②③ 选择场景、机型和科目</div>
+    <div id="warn"></div>
+    <div id="help">视角：<span id="camName">飞手视角</span>（C 切换）· R 复位<br>键盘：W/S 油门 · A/D 方向 · ↑↓ 升降 · ←→ 副翼</div>
+    <div id="mapWrap"><div class="t">飞行平面图（上方为远处，蓝线为本次轨迹）</div><canvas id="minimap" width="500" height="500"></canvas></div>
+    <div id="sticks">
+      <div class="stick" id="stickL"><b></b><span>左：油门 / 方向</span></div>
+      <div class="stick" id="stickR"><b></b><span>右：升降 / 副翼</span></div>
+    </div>
+  </div>
+
+  <div id="side">
+    <div class="head">
+      <h1>多旋翼模拟飞行 · AI 动作评估</h1>
+      <button class="round" id="btnGuide" title="怎么开始">?</button>
+    </div>
+
+    <h2><span class="stepno">1</span>选场景</h2>
+    <div class="cards" id="sceneList"></div>
+
+    <h2><span class="stepno">2</span>选机型</h2>
+    <div class="cards" id="droneList"></div>
+    <div class="small muted" id="droneDesc"></div>
+
+    <h2><span class="stepno">3</span>选科目，开始考核</h2>
+    <div class="tasks" id="taskList"></div>
+    <div class="row small">
+      <label><input type="checkbox" id="chkWind"> 加风扰</label>
+      <label id="lblHeading"><input type="checkbox" id="chkHeading" checked> 8 字要求机头朝前进方向</label>
+      <button id="btnCam">切换视角</button>
+    </div>
+
+    <div id="resultBox" style="display:none">
+      <h2>评估结果</h2>
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <div><div class="score" id="resScore">--</div><div class="muted small" id="resTitle"></div></div>
+          <div class="small muted" id="resDelta" style="text-align:right"></div>
+        </div>
+        <table id="resItems"></table>
+      </div>
+      <h2>主要问题</h2>
+      <ul class="diag" id="resDiag"></ul>
+      <h2>问题时间线 <span class="small muted">点一条，图上会标出位置</span></h2>
+      <ul class="timeline" id="resEvents"></ul>
+      <h2>平面图回放 <span class="small muted">蓝：本次　灰：示范　红点：问题</span></h2>
+      <canvas class="plot" id="plotTop" width="760" height="520"></canvas>
+      <h2>高度曲线</h2>
+      <canvas class="plot" id="plotAlt" width="760" height="220"></canvas>
+      <div class="row">
+        <button class="primary" id="btnAI">生成 AI 点评</button>
+        <button id="btnRetry">再飞一次</button>
+        <button id="btnRef">设为示范飞行</button>
+        <button id="btnCSV">导出飞行数据</button>
+      </div>
+      <div class="card feedback" id="aiBox" style="display:none"></div>
+    </div>
+
+    <h2>练习记录</h2>
+    <div id="history" class="small muted">还没有记录</div>
+
+    <h2>手柄（富斯 FS-SM600）</h2>
+    <div class="card">
+      <div class="small" id="padName">未检测到手柄。插上 USB 后拨动一下摇杆。没有手柄也可以用键盘。</div>
+      <div id="rawAxes"></div>
+      <div class="row">
+        <button id="btnCal">校准 / 识别摇杆</button>
+        <button id="btnCalReset">恢复默认映射</button>
+      </div>
+      <div id="calBox" class="small" style="display:none"></div>
+      <table id="mapTable" class="small"></table>
+    </div>
+  </div>
+</div>
+
+<!-- 开始引导 -->
+<div class="modal-bg" id="guide">
+  <div class="modal">
+    <h3>怎么开始</h3>
+    <h4>第 1 步：连接遥控器</h4>
+    <ol>
+      <li>把富斯 SM600 的 USB 线插到电脑上，不用装驱动。</li>
+      <li>拨动一下摇杆，右侧“手柄”区会显示设备名称和各轴数值。</li>
+      <li>第一次使用点<b>“校准 / 识别摇杆”</b>，按提示把每根杆推到底，系统会自动识别油门、方向、升降、副翼。</li>
+      <li>摇杆动了但数值不动：重新插拔一次 USB；手柄上如果有模式拨码开关，换一个档位再试。</li>
+      <li>没有手柄也能体验：键盘 W/S 油门、A/D 方向、方向键控制升降和副翼。</li>
+    </ol>
+    <h4>第 2 步：选场景和机型</h4>
+    <ul>
+      <li><b>训练场</b>：练定点悬停和水平 8 字。</li>
+      <li><b>城市配送</b>、<b>山区林地投送</b>：按航点飞完航线，再降落到投送点。</li>
+      <li>三种机型的手感不同：物流机惯性大，要提前减速。</li>
+    </ul>
+    <h4>第 3 步：选科目，按屏幕上方提示飞</h4>
+    <ul>
+      <li>点科目会先弹出任务说明，看完点“开始飞行”。</li>
+      <li>屏幕上方的蓝框写着当前这一步要做什么，出问题时下面会弹出红色提示。</li>
+      <li>左下角是飞行平面图，能看到自己的位置、航线和障碍物。</li>
+      <li>飞完右侧出分数、问题时间线和轨迹回放，点“生成 AI 点评”能拿到教员式的改进建议。</li>
+    </ul>
+    <p class="small muted">操作方式为“美国手”（左手油门）。飞机是姿态模式：松开右杆飞机会自己放平，但不会自动刹停或定点，和考试机的姿态模式一致。</p>
+    <div class="foot"><button class="primary" id="guideOk">我知道了，开始</button></div>
+  </div>
+</div>
+
+<!-- 任务说明 -->
+<div class="modal-bg" id="brief" hidden>
+  <div class="modal">
+    <h3 id="briefTitle"></h3>
+    <div id="briefTags"></div>
+    <div id="briefBody"></div>
+    <div class="foot"><button id="briefCancel">取消</button><button class="primary" id="briefGo">开始飞行</button></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+<script src="vendor/three.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
